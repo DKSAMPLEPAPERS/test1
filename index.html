@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1" />
+<title>IMPOSSIBLE FLAPPY BIRD — DK_GAMES</title>
+<style>
+  :root { --fg:#fff; --shadow:#0008; }
+  html,body{height:100%}
+  body{
+    margin:0; background:#6ec8ff; overflow:hidden; font-family:system-ui,Segoe UI,Roboto,Arial,sans-serif;
+    -webkit-tap-highlight-color: transparent;
+  }
+  #hud{
+    position:fixed; inset:0; pointer-events:none; display:flex; align-items:flex-start; justify-content:center;
+  }
+  #score{
+    margin-top:14px; padding:4px 10px; font-weight:800; font-size:28px; color:var(--fg);
+    text-shadow:2px 2px 0 #0006, -2px 2px 0 #0006, 2px -2px 0 #0006, -2px -2px 0 #0006;
+    letter-spacing:1px; user-select:none;
+  }
+  #centerUI{
+    position:fixed; inset:0; display:grid; place-items:center; text-align:center; gap:10px;
+  }
+  .card{
+    pointer-events:auto; background:#ffffff18; backdrop-filter: blur(6px);
+    border:1px solid #ffffff40; border-radius:18px; padding:18px 22px; color:#fff;
+    box-shadow:0 10px 30px #0006;
+  }
+  .title{ font-size:32px; font-weight:900; text-shadow:0 3px 10px #0007; margin:0 0 8px }
+  .subtitle{opacity:.95; margin:0 0 12px}
+  .btn{
+    display:inline-block; padding:10px 16px; border-radius:12px; font-weight:700; color:#103;
+    background:#ffd95e; border:none; cursor:pointer; box-shadow:0 6px 0 #c7aa4b, 0 10px 20px #0005;
+    transition: transform .05s ease; user-select:none;
+  }
+  .btn:active{ transform: translateY(2px); box-shadow:0 4px 0 #c7aa4b, 0 6px 14px #0005; }
+  .row{ display:flex; gap:10px; justify-content:center; align-items:center; flex-wrap:wrap }
+  .tiny{ font-size:12px; opacity:.85 }
+  #mute{
+    position:fixed; right:14px; top:14px; pointer-events:auto; border:none;
+    background:#ffffff18; color:#fff; border-radius:14px; padding:8px 12px;
+    backdrop-filter: blur(6px); box-shadow:0 6px 16px #0006; cursor:pointer;
+  }
+  canvas{ display:block; width:100vw; height:100vh; }
+</style>
+<!-- Security Headers (Client Side Versions) -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline' https:;">
+<meta http-equiv="X-Frame-Options" content="SAMEORIGIN">
+<meta http-equiv="X-Content-Type-Options" content="nosniff">
+<meta name="referrer" content="no-referrer-when-downgrade">
+
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div id="hud"><div id="score">0</div></div>
+
+<div id="centerUI" style="display:grid">
+  <div class="card" id="startCard">
+    <h1 class="title">IMPOSSIBLE FLAPPY BIRD</h1>
+    <p class="subtitle">Tap / Click / Press Space to flap</p>
+    <div class="row">
+      <button class="btn" id="startBtn">Start Game</button>
+    </div>
+    <p class="tiny">Made by DK_GAMES · Best score is saved on your device.</p>
+  </div>
+
+  <div class="card" id="gameOverCard" style="display:none">
+    <h2 class="title" style="font-size:28px">Game Over</h2>
+    <p class="subtitle" id="finalInfo">Score 0 · Best 0</p>
+    <div class="row">
+      <button class="btn" id="restartBtn">Restart</button>
+    </div>
+    <p class="tiny">Made by DK_GAMES · Tip: Stay in the middle, short taps.</p>
+  </div>
+</div>
+
+<button id="mute" aria-pressed="false">🔊 Sound</button>
+
+<script>
+(()=> {
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d');
+  let W=0,H=0, DPR=Math.max(1, Math.round(window.devicePixelRatio||1));
+  function fit(){ W = canvas.width = Math.round(window.innerWidth*DPR); H = canvas.height = Math.round(window.innerHeight*DPR); }
+  window.addEventListener('resize',fit,{passive:true});
+  fit();
+
+  const scoreEl   = document.getElementById('score');
+  const centerUI  = document.getElementById('centerUI');
+  const startCard = document.getElementById('startCard');
+  const overCard  = document.getElementById('gameOverCard');
+  const finalInfo = document.getElementById('finalInfo');
+  const startBtn  = document.getElementById('startBtn');
+  const restartBtn= document.getElementById('restartBtn');
+
+  const STATE = { START:0, PLAY:1, OVER:2 };
+  let state = STATE.START;
+  let score = 0, best = +localStorage.getItem('flappy_best')||0;
+  let tPrev = 0, accumulator = 0;
+  const STEP = 1000/60;
+
+  const bird = {
+    x:0, y:0, vy:0, w:34, h:26, rot:0, alive:true,
+    reset(){ this.x=W*0.25; this.y=H*0.45; this.vy=0; this.rot=0; this.alive=true; },
+    flap(){ if(!this.alive) return; this.vy=-0.035*H; },
+    update(dt){
+      const g=0.0015*H;
+      this.vy += g*dt/16.67;
+      this.vy = Math.min(this.vy, 0.025*H);
+      this.y += this.vy*dt/16.67;
+      this.rot = Math.min(Math.max(this.vy/(0.015*H),-0.6),1.0);
+      const floor = H*0.92;
+      if(this.y+this.h*DPR*0.5>floor){ this.y=floor-this.h*DPR*0.5; die(); }
+      if(this.y<H*0.04){ this.y=H*0.04; this.vy=0; }
+    },
+    draw(){
+      ctx.save(); ctx.translate(this.x,this.y); ctx.rotate(this.rot);
+      const S=DPR*1.0;
+      ctx.fillStyle='#ffe07b'; ctx.fillRect(-17*S,-13*S,34*S,26*S);
+      ctx.fillStyle='#f8c646'; ctx.fillRect(-8*S,2*S,18*S,10*S);
+      ctx.restore();
+    }
+  };
+
+  const pipes=[];
+  const PIPE_W=60;
+  let spawnTimer=0;
+  function spawnPipe(){
+    const gap = Math.min(Math.max(H*0.22, 140*DPR), 260*DPR);
+    const topH = Math.min(Math.max(Math.random()*(H*0.5)+H*0.12, 90*DPR), H-gap-90*DPR);
+    const x = W+PIPE_W*DPR;
+    pipes.push({x, w:PIPE_W*DPR, top:topH, gap, passed:false});
+  }
+
+  function resetWorld(){ score=0; pipes.length=0; spawnTimer=0; bird.reset(); scoreEl.textContent='0'; }
+
+  function collides(b,p){
+    const bx1=b.x-b.w*DPR*0.5,bx2=b.x+b.w*DPR*0.5;
+    const by1=b.y-b.h*DPR*0.5,by2=b.y+b.h*DPR*0.5;
+    const px1=p.x,px2=p.x+p.w;
+    const topY2=p.top,botY1=p.top+p.gap;
+    if(bx2<px1||bx1>px2) return false;
+    if(by1<topY2||by2>botY1) return true;
+    return false;
+  }
+
+  function die(){
+    if(state!==STATE.PLAY) return;
+    bird.alive=false; state=STATE.OVER;
+    best=Math.max(best,score);
+    localStorage.setItem('flappy_best',best);
+    finalInfo.textContent=`Score ${score} · Best ${best}`;
+    startCard.style.display='none'; overCard.style.display='block'; centerUI.style.display='grid';
+  }
+
+  const R=(min,max)=>Math.random()*(max-min)+min;
+  const clamp=(v,min,max)=>v<min?min:v>max?max:v;
+
+  function onFlap(){
+    if(state===STATE.START){ startGame(); return; }
+    if(state===STATE.PLAY){ bird.flap(); }
+    else if(state===STATE.OVER){ startGame(); }
+  }
+  window.addEventListener('keydown',e=>{ if(e.code==='Space'||e.code==='ArrowUp'){ e.preventDefault(); onFlap(); }});
+  window.addEventListener('mousedown',onFlap);
+  window.addEventListener('touchstart',e=>{ e.preventDefault(); onFlap();},{passive:false});
+  startBtn.addEventListener('click',onFlap);
+  restartBtn.addEventListener('click',onFlap);
+
+  function startGame(){ resetWorld(); state=STATE.PLAY; startCard.style.display='none'; overCard.style.display='none'; centerUI.style.display='none'; tPrev=performance.now(); requestAnimationFrame(loop); }
+  function loop(tNow){
+    const dt=tNow-tPrev; tPrev=tNow; accumulator+=dt;
+    while(accumulator>=STEP){ step(STEP); accumulator-=STEP; }
+    render();
+    if(state===STATE.PLAY) requestAnimationFrame(loop);
+  }
+
+  function step(dt){
+    spawnTimer-=dt;
+    if(spawnTimer<=0){ spawnPipe(); spawnTimer=1250; }
+    const speed=Math.max(2.2*DPR,2.2);
+    for(let i=pipes.length-1;i>=0;i--){
+      const p=pipes[i]; p.x-=speed*dt/16.67*3;
+      if(!p.passed && p.x+p.w<bird.x){ p.passed=true; score++; scoreEl.textContent=String(score); }
+      if(p.x+p.w<-10) pipes.splice(i,1);
+      if(collides(bird,p)) die();
+    }
+    bird.update(dt);
+  }
+
+  function render(){
+    ctx.fillStyle='#87d8ff'; ctx.fillRect(0,0,W,H);
+    ctx.fillStyle='#6ec96e';
+    for(const p of pipes){
+      ctx.fillRect(p.x,0,p.w,p.top);
+      const by=p.top+p.gap; ctx.fillRect(p.x,by,p.w,H-by);
+    }
+    bird.draw();
+    ctx.fillStyle='#d5f2c8'; const floorY=H*0.92; ctx.fillRect(0,floorY,W,H-floorY);
+  }
+
+  centerUI.style.display='grid';
+  startCard.style.display='block';
+  overCard.style.display='none';
+})();
+</script>
+</body>
+</html>
